@@ -116,6 +116,10 @@ public class MainActivity extends Activity {
     }
 
     private WebView web;
+    private android.widget.ProgressBar loadingBar;
+    private android.widget.LinearLayout errorPanel;
+    private String failedUrl;
+
     private ValueCallback<Uri[]> uploadCallback;
     private static final int PICK_FILE = 101;
 
@@ -186,7 +190,34 @@ public class MainActivity extends Activity {
         super.onCreate(state);
 
         web = new WebView(this);
-        setContentView(web);
+        android.widget.FrameLayout root = new android.widget.FrameLayout(this);
+        root.addView(web, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        loadingBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        loadingBar.setMax(100);
+        android.widget.FrameLayout.LayoutParams barParams = new android.widget.FrameLayout.LayoutParams(-1, (int)(4 * getResources().getDisplayMetrics().density));
+        barParams.gravity = android.view.Gravity.TOP;
+        root.addView(loadingBar, barParams);
+        errorPanel = new android.widget.LinearLayout(this);
+        errorPanel.setOrientation(android.widget.LinearLayout.VERTICAL);
+        errorPanel.setGravity(android.view.Gravity.CENTER);
+        errorPanel.setPadding(32, 32, 32, 32);
+        errorPanel.setBackgroundColor(android.graphics.Color.WHITE);
+        android.widget.TextView errorText = new android.widget.TextView(this);
+        errorText.setText("Unable to load this module. Check your connection and try again.");
+        errorText.setTextColor(android.graphics.Color.DKGRAY);
+        errorText.setGravity(android.view.Gravity.CENTER);
+        errorPanel.addView(errorText);
+        android.widget.Button retry = new android.widget.Button(this);
+        retry.setText("Retry");
+        retry.setOnClickListener(v -> { errorPanel.setVisibility(android.view.View.GONE); if (failedUrl != null) web.loadUrl(failedUrl); else web.reload(); });
+        errorPanel.addView(retry);
+        android.widget.Button home = new android.widget.Button(this);
+        home.setText("OM Home");
+        home.setOnClickListener(v -> { errorPanel.setVisibility(android.view.View.GONE); web.loadUrl(HOME); });
+        errorPanel.addView(home);
+        root.addView(errorPanel, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        errorPanel.setVisibility(android.view.View.GONE);
+        setContentView(root);
 
         WebSettings s = web.getSettings();
 
@@ -207,6 +238,24 @@ public class MainActivity extends Activity {
             .setAcceptThirdPartyCookies(web, true);
 
         web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                errorPanel.setVisibility(android.view.View.GONE);
+                loadingBar.setProgress(0);
+                loadingBar.setVisibility(android.view.View.VISIBLE);
+            }
+
+            @Override
+            public void onReceivedError(WebView view, android.webkit.WebResourceRequest request, android.webkit.WebResourceError error) {
+                super.onReceivedError(view, request, error);
+                if (request.isForMainFrame()) {
+                    failedUrl = request.getUrl().toString();
+                    loadingBar.setVisibility(android.view.View.GONE);
+                    errorPanel.setVisibility(android.view.View.VISIBLE);
+                }
+            }
+
             // Apply the Android-only presentation fix as soon as visible content commits,
             // rather than waiting until all page resources have finished loading.
             @Override
@@ -268,6 +317,8 @@ public class MainActivity extends Activity {
             @Override
             public void onProgressChanged(WebView view, int newProgress) {
                 super.onProgressChanged(view, newProgress);
+                loadingBar.setProgress(newProgress);
+                loadingBar.setVisibility(newProgress >= 100 || errorPanel.getVisibility() == android.view.View.VISIBLE ? android.view.View.GONE : android.view.View.VISIBLE);
                 // Google may insert its informational strip after the initial DOM load.
                 // Retry at milestones; the injected observer handles subsequent changes.
                 if (newProgress == 25 || newProgress == 50 || newProgress == 75 || newProgress == 100) {
@@ -306,7 +357,7 @@ public class MainActivity extends Activity {
         if (state == null) {
             web.loadUrl(HOME);
         } else {
-            web.restoreState(state);
+            if (web.restoreState(state) == null) web.loadUrl(HOME);
         }
     }
 
@@ -346,7 +397,10 @@ public class MainActivity extends Activity {
     @Override
     public void onBackPressed() {
 
-        if (web.canGoBack()) {
+        if (errorPanel.getVisibility() == android.view.View.VISIBLE) {
+            errorPanel.setVisibility(android.view.View.GONE);
+            web.loadUrl(HOME);
+        } else if (web.canGoBack()) {
             web.goBack();
         } else {
             super.onBackPressed();
