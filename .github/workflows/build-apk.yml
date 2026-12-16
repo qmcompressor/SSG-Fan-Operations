@@ -4,7 +4,7 @@ name: Build Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
+    branches: [om-next]
 
 jobs:
   build:
@@ -41,11 +41,11 @@ jobs:
         run: gradle :app:assembleDebug --no-daemon
 
       - name: Rename APK
-        run: mv app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/SSG-OM.apk
+        run: mv app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/SSG-OM-Next.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: SSG-OM-APK
-          path: app/build/outputs/apk/debug/SSG-OM.apk
+          name: SSG-OM-Next-APK
+          path: app/build/outputs/apk/debug/SSG-OM-Next.apk
           if-no-files-found: error
