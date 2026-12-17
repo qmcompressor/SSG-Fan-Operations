@@ -115,6 +115,43 @@ public class MainActivity extends Activity {
         view.evaluateJavascript(js, null);
     }
 
+    private final android.os.Handler recoveryHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private Runnable recoveryCheck;
+    private android.app.AlertDialog recoveryDialog;
+
+    private void scheduleRecovery(WebView view) {
+        if (recoveryCheck != null) recoveryHandler.removeCallbacks(recoveryCheck);
+        recoveryCheck = new Runnable() {
+            public void run() {
+                if (isFinishing() || isDestroyed()) return;
+                view.evaluateJavascript("(function(){return (document.body && document.body.innerText || '').includes('Loading Factory Intelligence Hub') && (document.body.innerText || '').includes('Checking access and reading factory records');})()", result -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if ("true".equals(result) || view.getProgress() < 100) showRecovery(view);
+                });
+            }
+        };
+        recoveryHandler.postDelayed(recoveryCheck, 45000);
+    }
+
+    private void showRecovery(WebView view) {
+        if (isFinishing() || isDestroyed() || (recoveryDialog != null && recoveryDialog.isShowing())) return;
+        recoveryDialog = new android.app.AlertDialog.Builder(this)
+            .setTitle("Connection or loading delayed")
+            .setMessage("The module has not finished loading. Retry or return to the operations portal. Your saved login and records are not cleared.")
+            .setPositiveButton("Retry", (d, w) -> { view.reload(); scheduleRecovery(view); })
+            .setNegativeButton("Portal", (d, w) -> view.loadUrl(HOME))
+            .setNeutralButton("Wait", (d, w) -> scheduleRecovery(view))
+            .create();
+        recoveryDialog.show();
+    }
+
+    @Override
+    protected void onDestroy() {
+        recoveryHandler.removeCallbacksAndMessages(null);
+        if (recoveryDialog != null) recoveryDialog.dismiss();
+        super.onDestroy();
+    }
+
     private WebView web;
     private ValueCallback<Uri[]> uploadCallback;
     private static final int PICK_FILE = 101;
@@ -207,6 +244,18 @@ public class MainActivity extends Activity {
             .setAcceptThirdPartyCookies(web, true);
 
         web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                scheduleRecovery(view);
+            }
+
+            @Override
+            public void onReceivedError(WebView view, android.webkit.WebResourceRequest request, android.webkit.WebResourceError error) {
+                super.onReceivedError(view, request, error);
+                if (request.isForMainFrame()) showRecovery(view);
+            }
+
             // Apply the Android-only presentation fix as soon as visible content commits,
             // rather than waiting until all page resources have finished loading.
             @Override
