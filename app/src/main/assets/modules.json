@@ -1,0 +1,32 @@
+[
+  {
+    "id": "tpw",
+    "title": "TPW Assembly Management",
+    "url": "https://script.google.com/macros/s/AKfycbxi2CQ2s57eZ0PQA0eTiu-QZHGgYG3VZ8YOAgKAy7tkXfkfym8AEdNTg1Fa02mNNw4o/exec"
+  },
+  {
+    "id": "grill",
+    "title": "Grill Factory Management",
+    "url": "https://script.google.com/macros/s/AKfycby4DbpPMUlE8xHieKE2uBG0r5czHY8NBgawbYxpa1raIkE1nF7qIdjQy4u9xjo_N6H2aQ/exec"
+  },
+  {
+    "id": "imm",
+    "title": "Injection Molding Management",
+    "url": "https://script.google.com/macros/s/AKfycbx_cWA6PBbaTKBYbtjaouvxVgvIDwasF6WaoUyYVZEwlqD8zJ0Lvwm2t4FNuMdSYp4t/exec"
+  },
+  {
+    "id": "crushing",
+    "title": "IMM Crushing Management",
+    "url": "https://script.google.com/macros/s/AKfycbx7rcO8mYNk20_z5h3_enD9k4-lmniF5nB70J3H8DGGFQo3O5Hzu-FnXb8eAk5Vs1p7/exec"
+  },
+  {
+    "id": "meter",
+    "title": "LED Meter & Submeter Management",
+    "url": "https://script.google.com/macros/s/AKfycbzxDCc5i0zhpWIRWanvSxgLDqbA3CLrjXoTalTuSUY8K5PpB66yFQ4Xmsva3aw3NJg1/exec"
+  },
+  {
+    "id": "iqc",
+    "title": "IQC Management",
+    "url": "https://script.google.com/macros/s/AKfycbx-bwpwZhimuul-ozFlxU-eFMXKbftZzj6BAudiWWAvHrPUodpuFvjPK31QY4_I8MnL/exec"
+  }
+]

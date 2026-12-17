@@ -11,14 +11,37 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.CookieManager;
 import android.webkit.ValueCallback;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebStorage;
+import android.webkit.SslErrorHandler;
+import android.net.http.SslError;
+import android.app.AlertDialog;
+import android.view.View;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.Toast;
+import androidx.webkit.WebViewAssetLoader;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.ByteArrayInputStream;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.Collections;
+
 
 public class MainActivity extends Activity {
 
-    // Banner-free Common Portal hosted on GitHub Pages
-    private static final String HOME =
-        "file:///android_asset/om-next.html";
+    private static final String HOME = NavigationPolicy.HOME;
+    private NavigationPolicy navigation;
+    private volatile boolean moduleActive;
+    private boolean clearing;
+    private String currentModuleUrl;
+    private WebViewAssetLoader assetLoader;
 
-    // APK-only presentation changes. The six Apps Script sources remain untouched.
+    // APK-only layout changes; no platform disclosure suppression.
     private static final String MOBILE_CSS =
         "@media(max-width:760px){" +
         "html,body{max-width:100%!important;overflow-x:hidden!important}" +
@@ -124,73 +147,127 @@ public class MainActivity extends Activity {
     private static final int PICK_FILE = 101;
 
 
-    // Best-effort suppression of the Apps Script author-information strip inside
-    // this Android WebView only. Never affects desktop browsers or sign-in pages.
-    private void hideAppsScriptInfoStrip(WebView view) {
-        String url = view.getUrl();
-        if (url == null) return;
-        Uri uri = Uri.parse(url);
-        String host = uri.getHost();
-        if (!"https".equalsIgnoreCase(uri.getScheme()) ||
-            host == null ||
-            !("script.google.com".equalsIgnoreCase(host) ||
-              "script.googleusercontent.com".equalsIgnoreCase(host))) return;
-
-        String script = "(function(){"
-            + "if(window.__ssgInfoStripObserver)return;"
-            + "function hide(){"
-            + "var phrases=['This application was created by a Google Apps Script user',"
-            + "'This app was created by a Google Apps Script user',"
-            + "'এই অ্যাপ্লিকেশন কোনও Google Apps লিপি ব্যবহারকারী দ্বারা তৈরি হয়েছে',"
-            + "'এই অ্যাপ্লিকেশনটি Google Apps Script ব্যবহারকারী দ্বারা তৈরি'];"
-            + "var nodes=document.querySelectorAll('div,section,aside');"
-            + "for(var i=0;i<nodes.length;i++){var el=nodes[i];"
-            + "if(el.children.length>12)continue;"
-            + "var t=(el.innerText||'').trim();"
-            + "if(t.length>450||!phrases.some(function(p){return t.indexOf(p)!==-1}))continue;"
-            + "if(el.querySelector('input,textarea,form'))continue;"
-            + "var rect=el.getBoundingClientRect();"
-            + "if(rect.height>140||rect.top>180||rect.bottom<0)continue;"
-            + "var parent=el;"
-            + "while(parent.parentElement&&parent.parentElement!==document.body){"
-            + "var pr=parent.parentElement.getBoundingClientRect();"
-            + "if(pr.height>145||pr.top>180)break;parent=parent.parentElement;}"
-            + "parent.style.setProperty('display','none','important');"
-            + "break;}"
-            + "}"
-            + "hide();"
-            + "window.__ssgInfoStripObserver=new MutationObserver(hide);"
-            + "window.__ssgInfoStripObserver.observe(document.documentElement,"
-            + "{childList:true,subtree:true});"
-            + "})();";
-        view.evaluateJavascript(script, null);
+    private NavigationPolicy readRegistry() throws Exception {
+        try (InputStream input = getAssets().open("modules.json");
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[4096];
+            int n;
+            while ((n = input.read(buffer)) != -1) out.write(buffer, 0, n);
+            JSONArray items = new JSONArray(out.toString("UTF-8"));
+            Set<String> urls = new HashSet<>();
+            Set<String> ids = new HashSet<>();
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.getJSONObject(i);
+                if (!ids.add(item.getString("id")) || !urls.add(item.getString("url")))
+                    throw new SecurityException("Duplicate registry entry");
+            }
+            return new NavigationPolicy(urls);
+        }
     }
 
+    private void goHome() {
+        moduleActive = false;
+        currentModuleUrl = null;
+        failedUrl = null;
+        errorPanel.setVisibility(View.GONE);
+        web.loadUrl(HOME);
+    }
 
-    // Best-effort: hide the Google Apps Script information notice only
-    // inside this Android WebView. No changes to the hosted web apps.
-    private void hideAppsScriptNotice() {
-        if (web == null) return;
-        String js = "(function(){"
-            + "if(!/\\.google\\.(com|usercontent\\.com)/.test(location.hostname))return;"
-            + "var selectors=['.goog-apps-script-info-bar','.apps-script-banner'];"
-            + "var style=document.getElementById('ssg-webview-banner-style');"
-            + "if(!style){style=document.createElement('style');style.id='ssg-webview-banner-style';"
-            + "style.textContent=selectors.join(',')+'{display:none!important}';"
-            + "(document.head||document.documentElement).appendChild(style);}"
-            + "function clean(){document.querySelectorAll(selectors.join(',')).forEach(function(el){el.style.setProperty('display','none','important');});}"
-            + "clean();if(!window.__ssgBannerObserver){window.__ssgBannerObserver=new MutationObserver(clean);"
-            + "window.__ssgBannerObserver.observe(document.documentElement,{childList:true,subtree:true});}"
-            + "})();";
-        web.evaluateJavascript(js, null);
+    private void clearLocalSessions() {
+        new AlertDialog.Builder(this)
+            .setTitle("Clear local sessions?")
+            .setMessage("Sign out inside your individual modules first. This removes this app's cookies, local web storage, cache and history; it cannot revoke sessions on the module servers.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Clear", (d, w) -> {
+                clearing = true;
+                web.stopLoading();
+                if (uploadCallback != null) {
+                    uploadCallback.onReceiveValue(null);
+                    uploadCallback = null;
+                }
+                web.loadUrl("about:blank");
+                WebStorage.getInstance().deleteAllData();
+                web.clearCache(true);
+                web.clearHistory();
+                web.clearFormData();
+                android.webkit.WebViewDatabase.getInstance(this).clearHttpAuthUsernamePassword();
+                CookieManager.getInstance().removeAllCookies(removed -> {
+                    CookieManager.getInstance().flush();
+                    Toast.makeText(this, "Local session data cleared", Toast.LENGTH_SHORT).show();
+                    recreate();
+                });
+            }).show();
+    }
+
+    private void openExternal(String url, boolean account) {
+        if (NavigationPolicy.https(url) == null || isFinishing()) return;
+        new AlertDialog.Builder(this)
+            .setTitle(account ? "Google sign-in" : "Open in browser?")
+            .setMessage(account
+                ? "Google sign-in must use a supported browser. Open the original module there; browser sessions are separate from this app."
+                : "This link is outside the approved in-app destinations. It will open in your browser.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Open browser", (d, w) -> {
+                try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
+                catch (Exception e) { Toast.makeText(this, "No compatible browser found", Toast.LENGTH_SHORT).show(); }
+            }).show();
+    }
+
+    private void showBlocked() {
+        loadingBar.setVisibility(View.GONE);
+        failedUrl = null;
+        errorPanel.setVisibility(View.VISIBLE);
     }
 
     @Override
     public void onCreate(Bundle state) {
         super.onCreate(state);
 
+        try {
+            navigation = readRegistry();
+        } catch (Exception e) {
+            android.widget.TextView error = new android.widget.TextView(this);
+            error.setText("Module configuration is invalid. Contact your administrator.");
+            error.setGravity(android.view.Gravity.CENTER);
+            setContentView(error);
+            return;
+        }
+
+        WebView.setWebContentsDebuggingEnabled(false);
+        assetLoader = new WebViewAssetLoader.Builder()
+            .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+            .build();
         web = new WebView(this);
+        LinearLayout shell = new LinearLayout(this);
+        shell.setOrientation(LinearLayout.VERTICAL);
+        shell.setBackgroundColor(android.graphics.Color.rgb(6, 27, 67));
+        shell.setOnApplyWindowInsetsListener((view, insets) -> {
+            view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            return insets.consumeSystemWindowInsets();
+        });
+        LinearLayout toolbar = new LinearLayout(this);
+        toolbar.setOrientation(LinearLayout.HORIZONTAL);
+        for (String label : new String[]{"Home", "Refresh", "Browser", "Clear sessions"}) {
+            Button button = new Button(this);
+            button.setText(label);
+            button.setAllCaps(false);
+            toolbar.addView(button, new LinearLayout.LayoutParams(0, -2, 1));
+            button.setOnClickListener(v -> {
+                if (clearing) return;
+                if (label.equals("Home")) goHome();
+                else if (label.equals("Refresh")) {
+                    if (navigation.allowedTop(web.getUrl(), moduleActive)) web.reload();
+                    else goHome();
+                } else if (label.equals("Browser")) {
+                    if (currentModuleUrl != null) openExternal(currentModuleUrl, false);
+                    else Toast.makeText(this, "Open a module first", Toast.LENGTH_SHORT).show();
+                } else clearLocalSessions();
+            });
+        }
+        shell.addView(toolbar, new LinearLayout.LayoutParams(-1, -2));
         android.widget.FrameLayout root = new android.widget.FrameLayout(this);
+        shell.addView(root, new LinearLayout.LayoutParams(-1, 0, 1));
         root.addView(web, new android.widget.FrameLayout.LayoutParams(-1, -1));
         loadingBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         loadingBar.setMax(100);
@@ -209,15 +286,15 @@ public class MainActivity extends Activity {
         errorPanel.addView(errorText);
         android.widget.Button retry = new android.widget.Button(this);
         retry.setText("Retry");
-        retry.setOnClickListener(v -> { errorPanel.setVisibility(android.view.View.GONE); if (failedUrl != null) web.loadUrl(failedUrl); else web.reload(); });
+        retry.setOnClickListener(v -> { errorPanel.setVisibility(android.view.View.GONE); if (navigation.allowedTop(failedUrl, moduleActive)) web.loadUrl(failedUrl); else goHome(); });
         errorPanel.addView(retry);
         android.widget.Button home = new android.widget.Button(this);
         home.setText("OM Home");
-        home.setOnClickListener(v -> { errorPanel.setVisibility(android.view.View.GONE); web.loadUrl(HOME); });
+        home.setOnClickListener(v -> goHome());
         errorPanel.addView(home);
         root.addView(errorPanel, new android.widget.FrameLayout.LayoutParams(-1, -1));
         errorPanel.setVisibility(android.view.View.GONE);
-        setContentView(root);
+        setContentView(shell);
 
         WebSettings s = web.getSettings();
 
@@ -226,11 +303,14 @@ public class MainActivity extends Activity {
 
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
-        s.setDatabaseEnabled(true);
+        s.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        s.setDatabaseEnabled(false);
         s.setAllowFileAccess(false);
         s.setAllowFileAccessFromFileURLs(false);
         s.setAllowUniversalAccessFromFileURLs(false);
-        s.setAllowContentAccess(true);
+        s.setAllowContentAccess(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        if (android.os.Build.VERSION.SDK_INT >= 26) s.setSafeBrowsingEnabled(true);
         s.setJavaScriptCanOpenWindowsAutomatically(false);
         s.setSupportMultipleWindows(false);
         s.setBuiltInZoomControls(false);
@@ -243,6 +323,15 @@ public class MainActivity extends Activity {
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
+                if (clearing) return;
+                if (!navigation.allowedTop(url, moduleActive)) {
+                    view.stopLoading();
+                    showBlocked();
+                    if (NavigationPolicy.isGoogleAccount(url) && currentModuleUrl != null) openExternal(currentModuleUrl, true);
+                    return;
+                }
+                if (navigation.isModule(url)) { moduleActive = true; currentModuleUrl = url; }
+                if (HOME.equals(url)) { moduleActive = false; currentModuleUrl = null; }
                 errorPanel.setVisibility(android.view.View.GONE);
                 loadingBar.setProgress(0);
                 loadingBar.setVisibility(android.view.View.VISIBLE);
@@ -258,21 +347,30 @@ public class MainActivity extends Activity {
                 }
             }
 
-            // Apply the Android-only presentation fix as soon as visible content commits,
-            // rather than waiting until all page resources have finished loading.
             @Override
-            public void onPageCommitVisible(WebView view, String url) {
-                super.onPageCommitVisible(view, url);
-                hideAppsScriptInfoStrip(view);
-                hideAppsScriptNotice();
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                String url = request.getUrl().toString();
+                if (HOME.equals(url) || NavigationPolicy.REGISTRY.equals(url)) {
+                    return assetLoader.shouldInterceptRequest(request.getUrl());
+                }
+                if ("appassets.androidplatform.net".equalsIgnoreCase(request.getUrl().getHost())
+                        || (request.isForMainFrame() && !navigation.allowedTop(url, moduleActive))) {
+                    return new WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden",
+                        Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
+                }
+                return null;
+            }
+
+            @Override
+            public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+                handler.cancel();
+                showBlocked();
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 applyAndroidLayout(view, url);
-                hideAppsScriptInfoStrip(view);
-                hideAppsScriptNotice();
                 // Persist cookies that the server marks as persistent.
                 CookieManager.getInstance().flush();
             }
@@ -283,35 +381,32 @@ public class MainActivity extends Activity {
                 WebView view,
                 android.webkit.WebResourceRequest request
             ) {
-                Uri uri = request.getUrl();
-                String scheme = uri.getScheme();
-                String host = uri.getHost();
-
-                if ("https".equalsIgnoreCase(scheme)
-                        && host != null) {
-
-                    // GitHub Pages Common Portal
-                    if ("qmcompressor.github.io".equalsIgnoreCase(host)) {
-                        return false;
-                    }
-
-                    // Google Apps Script modules
-                    if ("script.google.com".equalsIgnoreCase(host)
-                            || "script.googleusercontent.com".equalsIgnoreCase(host)
-                            || "accounts.google.com".equalsIgnoreCase(host)) {
-                        return false;
-                    }
+                String url = request.getUrl().toString();
+                if (clearing) return true;
+                if (!request.isForMainFrame()) return !navigation.allowedFrame(url, moduleActive);
+                if (navigation.isModule(url)) {
+                    moduleActive = true;
+                    currentModuleUrl = url;
+                    return false;
                 }
-
-                // Other links open in external browser
-                try {
-                    startActivity(
-                        new Intent(Intent.ACTION_VIEW, uri)
-                    );
-                } catch (Exception ignored) {
+                if (navigation.allowedTop(url, moduleActive)) return false;
+                if (NavigationPolicy.isGoogleAccount(url) && currentModuleUrl != null) {
+                    openExternal(currentModuleUrl, true);
+                } else if (request.hasGesture() && NavigationPolicy.https(url) != null) {
+                    openExternal(url, false);
+                } else {
+                    showBlocked();
                 }
-
                 return true;
+            }
+        });
+
+        web.setDownloadListener((url, userAgent, disposition, mimeType, length) -> {
+            if (moduleActive && currentModuleUrl != null) {
+                new AlertDialog.Builder(this).setTitle("Download report")
+                    .setMessage("For a protected download, open the original module in your browser and sign in there. The app will not forward session cookies or download links.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Open browser", (d,w) -> openExternal(currentModuleUrl, false)).show();
             }
         });
 
@@ -321,12 +416,6 @@ public class MainActivity extends Activity {
                 super.onProgressChanged(view, newProgress);
                 loadingBar.setProgress(newProgress);
                 loadingBar.setVisibility(newProgress >= 100 || errorPanel.getVisibility() == android.view.View.VISIBLE ? android.view.View.GONE : android.view.View.VISIBLE);
-                // Google may insert its informational strip after the initial DOM load.
-                // Retry at milestones; the injected observer handles subsequent changes.
-                if (newProgress == 25 || newProgress == 50 || newProgress == 75 || newProgress == 100) {
-                    hideAppsScriptInfoStrip(view);
-                    hideAppsScriptNotice();
-                }
             }
 
             @Override
@@ -338,8 +427,10 @@ public class MainActivity extends Activity {
 
                 if (uploadCallback != null) {
                     uploadCallback.onReceiveValue(null);
+                    uploadCallback = null;
                 }
 
+                if (clearing || !moduleActive || !navigation.allowedTop(view.getUrl(), true)) return false;
                 uploadCallback = callback;
 
                 try {
@@ -356,11 +447,7 @@ public class MainActivity extends Activity {
             }
         });
 
-        if (state == null) {
-            web.loadUrl(HOME);
-        } else {
-            if (web.restoreState(state) == null) web.loadUrl(HOME);
-        }
+        goHome();
     }
 
     @Override
@@ -373,12 +460,17 @@ public class MainActivity extends Activity {
 
         if (requestCode == PICK_FILE && uploadCallback != null) {
 
-            uploadCallback.onReceiveValue(
-                WebChromeClient.FileChooserParams.parseResult(
-                    resultCode,
-                    data
-                )
-            );
+            Uri[] selected = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
+            if (selected != null) {
+                for (Uri item : selected) {
+                    if (item == null || !"content".equals(item.getScheme()) || item.getAuthority() == null
+                            || item.getAuthority().startsWith(getPackageName())) {
+                        selected = null;
+                        break;
+                    }
+                }
+            }
+            uploadCallback.onReceiveValue(selected);
 
             uploadCallback = null;
         }
@@ -399,19 +491,25 @@ public class MainActivity extends Activity {
     @Override
     public void onBackPressed() {
 
-        if (errorPanel.getVisibility() == android.view.View.VISIBLE) {
-            errorPanel.setVisibility(android.view.View.GONE);
-            web.loadUrl(HOME);
-        } else if (web.canGoBack()) {
-            web.goBack();
-        } else {
-            super.onBackPressed();
-        }
+        if (web == null) { super.onBackPressed(); return; }
+        if (clearing) return;
+        if (errorPanel.getVisibility() == View.VISIBLE) goHome();
+        else if (web.canGoBack()) web.goBack();
+        else if (moduleActive) goHome();
+        else super.onBackPressed();
     }
 
     @Override
-    protected void onSaveInstanceState(Bundle state) {
-        web.saveState(state);
-        super.onSaveInstanceState(state);
+    protected void onDestroy() {
+        if (uploadCallback != null) {
+            uploadCallback.onReceiveValue(null);
+            uploadCallback = null;
+        }
+        if (web != null) {
+            web.stopLoading();
+            web.destroy();
+            web = null;
+        }
+        super.onDestroy();
     }
 }
