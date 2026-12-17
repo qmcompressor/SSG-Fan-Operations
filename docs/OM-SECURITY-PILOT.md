@@ -8,13 +8,13 @@ Do not merge or deploy to production until the remaining authentication, API, de
 ## Changes
 - Native Home, Refresh, Browser, Clear sessions controls; local corporate portal retained with original logo and six module cards.
 - Single bundled modules.json registry verified against existing portal. Both native navigation and home use this registry; unknown deployment IDs are rejected in-app.
-- Local assets use AndroidX WebViewAssetLoader (HTTPS origin); no unrestricted file access, network cleartext, mixed content, JS bridge or release debugging. Reject SSL errors and retain Google disclosures.
+- Local assets use AndroidX WebViewAssetLoader (HTTPS origin); no unrestricted file access, network cleartext, mixed content, JS bridge or release debugging. Explicit cloud and device-transfer backup exclusions cover Android 12+; older versions disable backup. Reject SSL errors and retain Google disclosures.
 - Third-party cookies remain enabled to preserve GAS iframe/session compatibility. This requires actual module and privacy testing; module scripts may store sensitive data independently. No claim of complete MASVS compliance.
 - File chooser permits content URIs only, on a registered module while active. File/Photo upload compatibility requires actual device testing. Authenticated download and Google sign-in use an explicit external browser fallback; no cookie injection or credential forwarding.
 - Local clear sessions deletes this app's cookies, web storage, cached data and history. It does **not** revoke server sessions: sign out of individual modules first. Browser sessions are independent.
 - Central KPIs display Data unavailable until approved authenticated APIs exist. No new database writes or production deployments.
 - Date display uses Asia/Dhaka dd-MMM-yyyy. Production module UI/source/database unchanged.
-- CI performs unit tests, lint, static registry/manifest checks and debug test APK signing verification; pins GitHub Actions to observed commit SHAs, uses minimum workflow permissions.
+- CI performs unit tests, lint, static registry/manifest checks, limited secret-pattern/file-history scanning, dependency inventory and debug test APK signing verification; pins GitHub Actions to observed commit SHAs, uses minimum workflow permissions.
 - No payment, third-party service account, credentials or production changes created.
 
 ## QA and performance

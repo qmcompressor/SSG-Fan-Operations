@@ -43,4 +43,8 @@ a = "{http://schemas.android.com/apk/res/android}"
 manifest = ElementTree.parse(root / "app/src/main/AndroidManifest.xml").getroot()
 app = manifest.find("application")
 assert app.attrib[a+"allowBackup"] == "false" and app.attrib[a+"usesCleartextTraffic"] == "false"
+assert app.attrib[a+"fullBackupContent"] == "false" and app.attrib[a+"dataExtractionRules"] == "@xml/data_extraction_rules"
+rules = ElementTree.parse(root / "app/src/main/res/xml/data_extraction_rules.xml").getroot()
+for section in ("cloud-backup", "device-transfer"):
+    assert {x.attrib["domain"] for x in rules.find(section).findall("exclude")} == {"root","file","database","sharedpref","external","device_root","device_file","device_database","device_sharedpref"}
 print("PASS: six registry entries, six cards, URL validation, no fake KPI, key WebView protections and manifest checks")

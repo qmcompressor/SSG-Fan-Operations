@@ -1,0 +1,15 @@
+# Build and local configuration
+.gradle/
+**/build/
+local.properties
+.idea/
+# Never commit private signing credentials or local secrets.
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.key
+*.pem
+.env
+.env.*
+!.env.example
